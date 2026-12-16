@@ -22,6 +22,7 @@ public class WatchListener extends WearableListenerService {
 
     @Override
     public void onMessageReceived(MessageEvent event) {
+        if ("/fit/open".equals(event.getPath())) { openOnWatch("Тренировката започна"); return; }
         if (!WatchActivity.PATH_STATE.equals(event.getPath())) return;
         String json = new String(event.getData(), StandardCharsets.UTF_8);
         SharedPreferences sp = getSharedPreferences(WatchActivity.PREFS, Context.MODE_PRIVATE);
@@ -39,6 +40,8 @@ public class WatchListener extends WearableListenerService {
             }
         } catch (Exception ignored) { }
         sp.edit().putString("state", json).putBoolean("wasActive", active).apply();
+        try { WatchRest.sync(this, new JSONObject(json)); } catch (Exception ignored) { }
+        FitTile.refresh(this);
         WatchActivity a = WatchActivity.live;
         if (a != null) a.runOnUiThread(() -> a.onPhoneState(json));
         if (active && !was) openOnWatch(title);

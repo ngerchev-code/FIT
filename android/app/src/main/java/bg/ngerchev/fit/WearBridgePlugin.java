@@ -7,12 +7,21 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import android.content.Intent;
+import android.net.Uri;
+import androidx.wear.remote.interactions.RemoteActivityHelper;
+import com.google.android.gms.wearable.CapabilityClient;
+import com.google.android.gms.wearable.CapabilityInfo;
 import com.google.android.gms.wearable.MessageClient;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.Node;
 import com.google.android.gms.wearable.Wearable;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 
 /** Мост телефон ↔ часовник (Wear OS Data Layer). Действията от часовника стигат до JS като събитие "watchAction". */
@@ -22,6 +31,8 @@ public class WearBridgePlugin extends Plugin implements MessageClient.OnMessageR
     static final String PATH_STATE = "/fit/state";
     static final String PREFS = "fit_wear";
     static volatile WearBridgePlugin instance;
+    static final String CAP = "fit_watch_app";
+    static final Executor BG = Executors.newSingleThreadExecutor();
 
     @Override
     public void load() {
@@ -117,5 +128,63 @@ public class WearBridgePlugin extends Plugin implements MessageClient.OnMessageR
                 r.put("names", "");
                 call.resolve(r);
             });
+    }
+
+    /** Свързан ли е часовник и има ли FIT на него (същият пакет и подпис). */
+    @PluginMethod
+    public void watchInfo(PluginCall call) {
+        Wearable.getNodeClient(getContext()).getConnectedNodes()
+            .addOnSuccessListener((List<Node> nodes) -> Wearable.getCapabilityClient(getContext())
+                .getCapability(CAP, CapabilityClient.FILTER_REACHABLE)
+                .addOnSuccessListener((CapabilityInfo info) -> {
+                    StringBuilder names = new StringBuilder();
+                    for (Node n : nodes) { if (names.length() > 0) names.append(", "); names.append(n.getDisplayName()); }
+                    JSObject r = new JSObject();
+                    r.put("nodes", nodes.size());
+                    r.put("names", names.toString());
+                    r.put("withApp", info.getNodes().size());
+                    call.resolve(r);
+                })
+                .addOnFailureListener(e -> {
+                    JSObject r = new JSObject();
+                    r.put("nodes", nodes.size());
+                    r.put("withApp", -1);
+                    call.resolve(r);
+                }))
+            .addOnFailureListener(e -> {
+                JSObject r = new JSObject();
+                r.put("nodes", 0);
+                r.put("withApp", 0);
+                call.resolve(r);
+            });
+    }
+
+    /** Отваря FIT на часовника от телефона (без ограниченията за стартиране от фона на Wear OS). */
+    @PluginMethod
+    public void openOnWatch(PluginCall call) {
+        final android.content.Context ctx = getContext();
+        Wearable.getCapabilityClient(ctx).getCapability(CAP, CapabilityClient.FILTER_REACHABLE)
+            .addOnSuccessListener((CapabilityInfo info) -> {
+                Set<String> ids = new HashSet<>();
+                for (Node n : info.getNodes()) ids.add(n.getId());
+                JSObject r = new JSObject();
+                r.put("opened", ids.size());
+                if (ids.isEmpty()) { call.resolve(r); return; }
+                RemoteActivityHelper helper = new RemoteActivityHelper(ctx, BG);
+                Intent i = new Intent(Intent.ACTION_VIEW).addCategory(Intent.CATEGORY_BROWSABLE).setData(Uri.parse("fitwatch://open"));
+                for (String id : ids) {
+                    try {
+                        com.google.common.util.concurrent.ListenableFuture<Void> f = helper.startRemoteActivity(i, id);
+                        f.addListener(() -> {
+                            try { f.get(); }
+                            catch (Exception e) { Wearable.getMessageClient(ctx).sendMessage(id, "/fit/open", new byte[0]); }
+                        }, BG);
+                    } catch (Exception e) {
+                        Wearable.getMessageClient(ctx).sendMessage(id, "/fit/open", new byte[0]);
+                    }
+                }
+                call.resolve(r);
+            })
+            .addOnFailureListener(e -> { JSObject r = new JSObject(); r.put("opened", 0); call.resolve(r); });
     }
 }

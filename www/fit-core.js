@@ -143,6 +143,24 @@
     return out;
   }
 
+  /** Последни реални настройки по уред + упражнение (кабелната кула има различни упражнения с различни kg).
+      Ключ "machineId|име на упражнението"; ползвай lastFor() — пада към уреда, ако упражнението е ново. */
+  function lastByExercise(sessions) {
+    const out = {};
+    sessions.forEach(s => {
+      const nm = {}; (s.exercises || []).forEach(e => (nm[e.id] = e.name || ""));
+      s.sets.forEach(x => {
+        if (x.state !== "completed" || !x.machineId) return;
+        const k = x.machineId + "|" + (nm[x.exerciseId] || ""), prev = out[k];
+        if (!prev || (x.endedAt || "") > prev.at) out[k] = { weightKg: x.weightKg, reps: x.reps, at: x.endedAt || "" };
+      });
+    });
+    return out;
+  }
+  function lastFor(sessions, machineId, name) {
+    return lastByExercise(sessions)[machineId + "|" + (name || "")] || lastByMachine(sessions)[machineId] || null;
+  }
+
   /** Реалистична сесия за наличното време и уреди (сценарий E). Без вина, без претоварване. */
   function planQuick(o) {
     const minutes = Math.max(10, Math.min(120, o.minutes || 30));
@@ -464,7 +482,7 @@
 
   /** Часовник с разминаване на часа: ако времето от устройството е на повече от 5 мин от телефона, ползваме телефона. */
   function trustAt(at, now) { const n = now ? Date.parse(now) : Date.now(); const t = Date.parse(at || ""); return Number.isFinite(t) && Math.abs(t - n) <= 300000 ? new Date(t).toISOString() : new Date(n).toISOString(); }
-  const API = { uuid, newSession, apply, replay, summary, completedSets, activeSet, lastByMachine, planQuick, recovery, applyLoad,
+  const API = { uuid, newSession, apply, replay, summary, completedSets, activeSet, lastByMachine, lastByExercise, lastFor, planQuick, recovery, applyLoad,
     SKIP_REASONS, ALTERNATIVES, validateSkip, alternativesFor, missedDays, resolveSkip,
     planHorizons, revisePlan, monthlyReview, monthIndex, addMonths, GOAL_FOCUS, trustAt, altPlan, ALT_ENV: ENV, HS_EQ, HS_EX, HS_STREET, hsList, planHome, updatePlan, UPD_BACKOFF_DAYS };
   if (typeof module !== "undefined" && module.exports) module.exports = API;

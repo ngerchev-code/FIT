@@ -24,6 +24,10 @@ public class WorkoutNotifier {
     static final int ID = 7800;
     static final String ACTION = "bg.ngerchev.fit.WORKOUT_ACTION";
     static final String PREFS = "fit_live";
+    /** Отделен канал за „Време е за серия“: дълга вибрация + звук (каналът за серията остава тих). */
+    static final String ALERT = "fit_alert1";
+    static final long[] P_END = {0, 600, 200, 600, 200, 900};
+    static final long[] P_WARN = {0, 140, 120, 140};
 
     static void ensureChannel(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -35,6 +39,31 @@ public class WorkoutNotifier {
         ch.enableVibration(true);
         ch.setVibrationPattern(new long[]{0, 180});
         nm.createNotificationChannel(ch);
+    }
+
+    static void ensureAlert(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null || nm.getNotificationChannel(ALERT) != null) return;
+        NotificationChannel ch = new NotificationChannel(ALERT, "Време е за серия", NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription("Краят на почивката — силна вибрация и звук, на телефона и на часовника");
+        ch.enableVibration(true);
+        ch.setVibrationPattern(P_END);
+        android.media.AudioAttributes aa = new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+        ch.setSound(android.net.Uri.parse("android.resource://" + c.getPackageName() + "/raw/drop"), aa);
+        nm.createNotificationChannel(ch);
+    }
+
+    static void vibrate(Context c, long[] p) {
+        try {
+            android.os.Vibrator v;
+            if (Build.VERSION.SDK_INT >= 31) v = ((android.os.VibratorManager) c.getSystemService(Context.VIBRATOR_MANAGER_SERVICE)).getDefaultVibrator();
+            else v = (android.os.Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null) return;
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createWaveform(p, -1)); else v.vibrate(p, -1);
+        } catch (Exception ignored) { }
     }
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
@@ -63,20 +92,34 @@ public class WorkoutNotifier {
         Intent i = new Intent(c, RestAlarmReceiver.class).setAction(ACTION + ".REST_END");
         return PendingIntent.getBroadcast(c, 7790, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
+    static PendingIntent warnPi(Context c) {
+        Intent i = new Intent(c, RestAlarmReceiver.class).setAction(ACTION + ".REST_WARN");
+        return PendingIntent.getBroadcast(c, 7791, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+    static void exact(AlarmManager am, long t, PendingIntent p) {
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, p);
+            else if (Build.VERSION.SDK_INT >= 23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, p);
+            else am.setExact(AlarmManager.RTC_WAKEUP, t, p);
+        } catch (Exception e) {
+            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, p); } catch (Exception ignored) { }
+        }
+    }
     static void scheduleRestAlarm(Context c, long at) {
         try {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
             long scheduled = prefs(c).getLong("restAlarm", 0);
             if (scheduled == at) return;
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, restPi(c));
+            exact(am, at, restPi(c));
+            if (at - 10000 > System.currentTimeMillis() + 1000) exact(am, at - 10000, warnPi(c)); else am.cancel(warnPi(c));
             prefs(c).edit().putLong("restAlarm", at).apply();
         } catch (Exception ignored) { }
     }
     static void cancelRestAlarm(Context c) {
         try {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) am.cancel(restPi(c));
+            if (am != null) { am.cancel(restPi(c)); am.cancel(warnPi(c)); }
             prefs(c).edit().remove("restAlarm").apply();
         } catch (Exception ignored) { }
     }
@@ -158,6 +201,7 @@ public class WorkoutNotifier {
             if (!s.optBoolean("active", false)) { clear(c); return; }
             prefs(c).edit().putString("state", json).apply();
             ensureChannel(c);
+            if (alert) ensureAlert(c);
             JSONArray ex = s.optJSONArray("ex");
             String curId = s.optString("cur", "");
             JSONObject cur = find(ex, curId);
@@ -179,7 +223,7 @@ public class WorkoutNotifier {
             Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
             PendingIntent openPi = open == null ? null : PendingIntent.getActivity(c, 7899, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-            NotificationCompat.Builder b = new NotificationCompat.Builder(c, CHANNEL)
+            NotificationCompat.Builder b = new NotificationCompat.Builder(c, alert ? ALERT : CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_fit)
                 .setColor(0xFF12A150)
                 .setCategory(NotificationCompat.CATEGORY_WORKOUT)
@@ -188,7 +232,7 @@ public class WorkoutNotifier {
                 .setOnlyAlertOnce(!alert)
                 .setAutoCancel(false)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
-            if (alert) b.setVibrate(new long[]{0, 350, 150, 350});
+            if (alert) b.setVibrate(P_END);
             if (openPi != null) b.setContentIntent(openPi);
 
             if (paused) {

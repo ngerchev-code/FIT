@@ -47,6 +47,7 @@ public class WatchActivity extends Activity implements SensorEventListener {
     static final String PATH_STATE = "/fit/state";
     static final String PREFS = "fit_watch";
     static volatile WatchActivity live;
+    static final String EXTRA_START = "fit_start";
 
     static final int BG = Color.parseColor("#0C0F14");
     static final int SURFACE = Color.parseColor("#1B212B");
@@ -72,6 +73,8 @@ public class WatchActivity extends Activity implements SensorEventListener {
     private long hrSum = 0;
     private int hrCount = 0;
     private boolean restBuzzed = false;
+    private boolean warnBuzzed = false;
+    private long lastRestUntil = 0;
     private final Runnable tick = new Runnable() {
         @Override public void run() { updateTimers(); ui.postDelayed(this, 1000); }
     };
@@ -103,6 +106,23 @@ public class WatchActivity extends Activity implements SensorEventListener {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9);
         render();
+        handleStart(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        handleStart(i);
+    }
+
+    /** От плочката: „▶ Тренировка“ пуска днешната тренировка с едно докосване (ако още не тече). */
+    void handleStart(android.content.Intent i) {
+        if (i == null || !"1".equals(i.getStringExtra(EXTRA_START))) return;
+        i.removeExtra(EXTRA_START);
+        if (state.optBoolean("active", false)) return;
+        askHrOnce();
+        act(op("START_PLAN"));
     }
 
     /** Версията за часовник е инсталирана на телефон — тя замества FIT за телефона. Обясняваме как да се върне. */
@@ -159,7 +179,11 @@ public class WatchActivity extends Activity implements SensorEventListener {
                 pending = left;
                 savePending();
             }
-            if (pending.length() == 0) { state = s; confirming = false; }
+            if (pending.length() == 0) {
+                long ru = s.optLong("restUntil", 0);
+                if (ru != lastRestUntil) { lastRestUntil = ru; restBuzzed = false; warnBuzzed = false; }
+                state = s; confirming = false;
+            }
             render();
         } catch (Exception ignored) { }
     }
@@ -215,6 +239,7 @@ public class WatchActivity extends Activity implements SensorEventListener {
                 int rest = state.optInt("restSec", 90);
                 if (rest > 0) state.put("restUntil", now + rest * 1000L);
                 restBuzzed = false;
+                warnBuzzed = false;
                 confirming = false;
                 bumpDone();
             } else if (t.equals("CANCEL_SET")) {
@@ -236,6 +261,7 @@ public class WatchActivity extends Activity implements SensorEventListener {
             }
         } catch (Exception ignored) { }
         send(o, true);
+        try { prefs.edit().putString("state", state.toString()).apply(); WatchRest.sync(this, state); } catch (Exception ignored) { }
         render();
     }
 
@@ -472,12 +498,14 @@ public class WatchActivity extends Activity implements SensorEventListener {
         if (restView != null) {
             long left = (restUntil - now) / 1000;
             if (left <= 0) {
-                if (!restBuzzed) { restBuzzed = true; buzz(new long[]{0, 350, 150, 350, 150, 350}); }
+                if (!restBuzzed) { restBuzzed = true; buzz(WatchRest.P_END); }
                 try { state.put("restUntil", JSONObject.NULL); } catch (Exception ignored) { }
                 render();
                 return;
             }
             restView.setText(String.format(Locale.US, "%d:%02d", left / 60, left % 60));
+            restView.setTextColor(left <= 10 ? HOT : GO);
+            if (left <= 10 && !warnBuzzed) { warnBuzzed = true; buzz(WatchRest.P_WARN); }
         }
         if (hrView != null) hrView.setText(hrNow > 0 ? "♥ " + hrNow + " · от часовника" : "");
     }

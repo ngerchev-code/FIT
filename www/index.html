@@ -334,7 +334,7 @@ input.in,select.in,textarea.in{border:1px solid var(--line);background:var(--sur
 <script src="food-core.js"></script>
 <script src="fit-cloud.js"></script>
 <script src="fit-voice.js"></script>
-<script src="fit-livebar.js"></script>
+<script src="fit-livebar.js"></script><script src="fit-gym.js"></script>
 <script>
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const IOS = !!(window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform()==="ios");
@@ -2150,8 +2150,8 @@ async function restNotify(s){
   }catch(e){}
 }
 function startLive(exercises, kind, load){
-  const last=lastSettings();
-  const ex=exercises.map(e=>Object.assign({}, e, { targetKg: e.targetKg || (last[e.machineId]?last[e.machineId].weightKg:0) }));
+  const all=wk().sessions; /* килограмите от миналия път на това упражнение (после на уреда); казаните с глас имат предимство */
+  const ex=exercises.map(e=>{ const L=FC.lastFor(all,e.machineId,e.name); return Object.assign({}, e, { targetKg: e.kgSaid!=null?e.kgSaid:(L?L.weightKg:(e.targetKg||0)) }); });
   const s=FC.newSession({exercises: load<1?FC.applyLoad(ex,load):ex, kind, load, date:todayISO()});
   persistLive(s); liveDo({type:"START_WORKOUT"}); show("live");
 }
@@ -2239,7 +2239,7 @@ function rLive(){
     $("#lvPlan").onclick=()=>{ const ex=planExercises(); if(!ex.length) return quickSheet(); recoverySheet(l=>startLive(ex,"plan",l)); };
     $("#lvQuick").onclick=quickSheet; return; }
   const e=s.exercises.find(x=>x.id===s.activeExerciseId)||s.exercises[0]; const act=FC.activeSet(s);
-  const done=e?FC.completedSets(s,e.id):[]; const last=e?FC.lastByMachine(wk().sessions.filter(z=>z.id!==s.id))[e.machineId]:null;
+  const done=e?FC.completedSets(s,e.id):[]; const last=e?FC.lastFor(wk().sessions.filter(z=>z.id!==s.id),e.machineId,e.name):null;
   if(liveFor!==(e&&e.id)+":"+done.length+":"+(act?act.id:"")){ liveFor=(e&&e.id)+":"+done.length+":"+(act?act.id:""); const prev=done[done.length-1];
     liveKg = act?act.weightKg:(prev?prev.weightKg:(e?e.targetKg:0)); liveReps = act?act.reps:(prev?prev.reps:(e?e.targetReps:10)); }
   const cardio=e&&e.group==="cardio", mob=e&&e.group==="mobility";
@@ -2285,7 +2285,7 @@ function rLive(){
   clearInterval(liveTimer);
   liveTimer=setInterval(()=>{ if(TAB!=="live"){ clearInterval(liveTimer); return; } const s2=liveSession(); if(!s2) return;
     const c=$("#lvClock"); if(c) c.textContent=clockText(s2);
-    const r=$("#lvRest"); if(r){ if(Date.parse(s2.restUntil)<=Date.now()){ buzz([120,80,120]); dropSound(); liveDo({type:"SKIP_REST"}); rLive(); } else r.textContent=restText(s2); } },1000);
+    const r=$("#lvRest"); if(r){ if(Date.parse(s2.restUntil)<=Date.now()){ if(window.FITGym) FITGym.restEnd(); else { buzz([120,80,120]); dropSound(); } liveDo({type:"SKIP_REST"}); rLive(); } else r.textContent=restText(s2); } },1000);
 }
 /* FIT води: след последната серия на уред минава сам на следващия */
 function autoAdvance(){
@@ -3106,7 +3106,7 @@ if(NATIVE){
   }catch(e){}
 })();
 try{ if(window.FCL) FCL.install(); }catch(e){ console.error(e); }
-try{ if(window.FITVoice) FITVoice.install(); }catch(e){ console.error(e); }
+try{ if(window.FITVoice) FITVoice.install(); }catch(e){ console.error(e); } try{ if(window.FITGym) FITGym.install(); }catch(e){ console.error(e); }
 try{ if(window.FITLiveBar) FITLiveBar.install(); }catch(e){ console.error(e); }
 </script>
 

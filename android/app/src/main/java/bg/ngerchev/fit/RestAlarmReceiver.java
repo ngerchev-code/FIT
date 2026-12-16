@@ -9,6 +9,14 @@ import org.json.JSONObject;
 public class RestAlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
+        if (i != null && i.getAction() != null && i.getAction().endsWith(".REST_WARN")) {
+            // остават 10 сек — две кратки вибрации (без известие)
+            try {
+                String raw = WorkoutNotifier.prefs(c).getString("state", null);
+                if (raw != null && new JSONObject(raw).optBoolean("active", false)) WorkoutNotifier.vibrate(c, WorkoutNotifier.P_WARN);
+            } catch (Exception ignored) { }
+            return;
+        }
         try {
             String raw = WorkoutNotifier.prefs(c).getString("state", null);
             if (raw == null) return;

@@ -170,7 +170,7 @@
       const o = Object.assign({}, e);
       if (it.sets) o.targetSets = it.sets;
       if (e.group === "cardio") { if (it.minutes) o.targetReps = it.minutes; }
-      else { if (it.reps) o.targetReps = it.reps; if (it.kg != null) o.targetKg = it.kg; }
+      else { if (it.reps) o.targetReps = it.reps; if (it.kg != null) { o.targetKg = it.kg; o.kgSaid = it.kg; } }
       return o;
     }
     const chipsOf = (picks) => picks.map((it) => { const m = allMachines().find((x) => x.id === it.id); const bits = [it.sets ? it.sets + " серии" : "", it.kg != null ? it.kg + " кг" : "", it.reps ? it.reps + " повт." : "", it.minutes ? it.minutes + " мин" : ""].filter(Boolean).join(" · ");
